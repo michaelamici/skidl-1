@@ -696,6 +696,11 @@ class FootprintCache(dict):
             nickname, ext = os.path.splitext(os.path.basename(path))
             tbl = f'(fp_lib_table\n(lib (name {nickname})(type KiCad)(uri {path})(options "")(descr ""))\n)'
 
+        self._add_libs_from_table(tbl)
+
+    def _add_libs_from_table(self, tbl):
+        """Add footprint libraries from an fp-lib-table string to the cache."""
+
         # Get individual "(lib ...)" entries from the string.
         libs = re.findall(
             r"\(\s*lib\s* .*? \)\)", tbl, flags=re.IGNORECASE | re.VERBOSE | re.DOTALL
@@ -711,33 +716,47 @@ class FootprintCache(dict):
             if disabled:
                 continue
 
+            type_ = rmv_quotes(
+                re.findall(
+                    r'(?:\(\s*type\s*) ("[^"]*?"|[^)]*?) (?:\s*\))',
+                    lib,
+                    flags=re.IGNORECASE | re.VERBOSE,
+                )[0]
+            )
+
+            uri = rmv_quotes(
+                re.findall(
+                    r'(?:\(\s*uri\s*) ("[^"]*?"|[^)]*?) (?:\s*\))',
+                    lib,
+                    flags=re.IGNORECASE | re.VERBOSE,
+                )[0]
+            )
+            uri = expand_path(uri)
+
+            if type_.lower() == "table":
+                nested_path = uri
+                if os.path.isdir(nested_path):
+                    nested_path = os.path.join(nested_path, "fp-lib-table")
+                try:
+                    with open(nested_path) as fp:
+                        self._add_libs_from_table(fp.read())
+                except FileNotFoundError:
+                    active_logger.bare_warning(
+                        f"Nested fp-lib-table not found: {nested_path}"
+                    )
+                continue
+
             # Skip non-KiCad libraries (primarily git repos).
-            type_ = re.findall(
-                r'(?:\(\s*type\s*) ("[^"]*?"|[^)]*?) (?:\s*\))',
-                lib,
-                flags=re.IGNORECASE | re.VERBOSE,
-            )[0]
             if type_.lower() != "kicad":
                 continue
 
-            # Get the library directory and nickname.
-            uri = re.findall(
-                r'(?:\(\s*uri\s*) ("[^"]*?"|[^)]*?) (?:\s*\))',
-                lib,
-                flags=re.IGNORECASE | re.VERBOSE,
-            )[0]
-            nickname = re.findall(
-                r'(?:\(\s*name\s*) ("[^"]*?"|[^)]*?) (?:\s*\))',
-                lib,
-                flags=re.IGNORECASE | re.VERBOSE,
-            )[0]
-
-            # Remove any quotes around the URI or nickname.
-            uri = rmv_quotes(uri)
-            nickname = rmv_quotes(nickname)
-
-            # Expand environment variables and ~ in the URI.
-            uri = expand_path(uri)
+            nickname = rmv_quotes(
+                re.findall(
+                    r'(?:\(\s*name\s*) ("[^"]*?"|[^)]*?) (?:\s*\))',
+                    lib,
+                    flags=re.IGNORECASE | re.VERBOSE,
+                )[0]
+            )
 
             # Look for unexpanded env vars and skip this loop iteration if found.
             def get_env_vars(s):
